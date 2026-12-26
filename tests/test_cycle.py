@@ -1,4 +1,13 @@
-"""Run from the repository root with PYTHONPATH=app python -m unittest discover -s tests."""
+"""Regression tests for the directly wired start switch and command starts.
+
+Developers run these manually before merging changes to cycle handling.
+The controller and installer never invoke this module. From the repository
+root with Python 3.11+ and the project dependencies available, run
+
+    PYTHONPATH=app python -m unittest discover -s tests -p test_cycle.py -v
+
+The mock delivers edges immediately. Verify electrical debounce on the Pi.
+"""
 import threading
 import unittest
 from unittest.mock import Mock, patch
@@ -11,6 +20,7 @@ from dunemock import MockGPIO
 
 class CycleTests(unittest.TestCase):
     def setUp(self):
+        # Keep the real cycle lock and events, replacing hardware and playback only.
         self.gpio = MockGPIO()
         self.gpio.setup([6], self.gpio.IN, self.gpio.PUD_DOWN)
         self.enterContext(patch.object(gpio_handler, "GPIO", self.gpio))
@@ -40,6 +50,7 @@ class CycleTests(unittest.TestCase):
 
     def test_press_during_standby_returns_before_standby_finishes(self):
         entered, finish = threading.Event(), threading.Event()
+        # Hold standby open until we verify the GPIO callback can return independently.
         self.show.setStandByMode.side_effect = lambda: (entered.set(), finish.wait(3))
         self.show.enable_start_button()
         self.assertTrue(self.show.cycle_trigger())
@@ -64,6 +75,7 @@ class CycleTests(unittest.TestCase):
             clock.return_value = 10
             self.assertEqual(self.commands.handle_cycle_start(), "Cycle started")
             self.show.cycle()
+            # Simulate a callback delivered 100 ms into the 150 ms debounce window.
             clock.return_value = 10.1
             self.gpio.set_gpio_state(6, 1)
             clock.return_value = 11
@@ -109,6 +121,7 @@ class CycleTests(unittest.TestCase):
             self.assertTrue(self.show.cycle_trigger())
             clock.return_value = 10
 
+            # Force standby to finish between callback entry and the pin read returning.
             def delayed_read(channel):
                 clock.return_value = 11
                 self.show.cycle()

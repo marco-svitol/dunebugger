@@ -80,6 +80,7 @@ class CommandInterpreter:
         return f"GPIO {gpio} set to {command_parts[1]}"
 
     def handle_cycle_start(self, args=None):
+        # A separate idle check here could race with a physical button press.
         if self.sequence_handler.cycle_trigger():
             return "Cycle started"
         if not self.sequence_handler.sequences_validated:

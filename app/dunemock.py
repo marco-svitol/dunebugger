@@ -89,6 +89,7 @@ class MockGPIO:
                 return
             self.gpio_states[gpio]["state"] = value
             # Check if there is a callback associated with the GPIO and mode
+            # Simulate edge routing only. The real GPIO driver handles debounce timing.
             callback = self.events_detect.get((gpio, mode)) or self.events_detect.get((gpio, self.BOTH))
 
             if callback is not None:

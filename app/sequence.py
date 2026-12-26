@@ -436,6 +436,7 @@ class SequencesHandler:
         if self.start_button_enabled:
             return
         name = settings.startButtonGPIOName
+        # A switch held when detection starts must be released before its first press.
         self.button_armed = not self.GPIO.input(self.mygpio_handler.GPIOMap[name])
         self.mygpio_handler.addEventDetect(
             name, self._button_changed, self._debounce_ms(), both_edges=True
@@ -449,6 +450,7 @@ class SequencesHandler:
 
     def _button_changed(self, channel):
         # rpi-lgpio reports both press and release after a stable interval.
+        # Timestamp callback entry because the show may finish during GPIO.input().
         received_at = time.monotonic()
         if not self.start_button_enabled:
             return
@@ -457,6 +459,7 @@ class SequencesHandler:
             return
         if not self.button_armed:
             return
+        # Consume even a rejected press so holding it through standby cannot restart the show.
         self.button_armed = False
         self.cycle_trigger(channel, received_at)
 
@@ -491,10 +494,13 @@ class SequencesHandler:
                 return False
 
             self.cycle_stop_event.clear()
+            # A cleared event means busy. Publish that state before another caller
+            # can enter, even if the worker has yet to run.
             self.cycle_event.clear()
             try:
                 threading.Thread(name="_cycle_thread", target=self.cycle, daemon=True).start()
             except Exception:
+                # Startup failed, so the worker cannot release its reservation.
                 self.cycle_event.set()
                 raise
             logger.info("Cycle started by %s", "command" if channel is None else f"GPIO {channel}")
@@ -519,6 +525,7 @@ class SequencesHandler:
                 self.setStandByMode()
         finally:
             # A GPIO edge just before standby finished can still be debouncing.
+            # Set the GPIO cutoff before advertising idle. Commands bypass this delay.
             self.button_ready_at = time.monotonic() + self._debounce_ms() / 1000
             self.cycle_event.set()
 
