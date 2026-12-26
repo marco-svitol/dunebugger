@@ -97,6 +97,7 @@ class AudioPlayer:
             logger.debug("Audio not available - skipping music playback")
             return
         music_files = self.get_music_files(music_folder)
+        self.set_music_volume(settings.normalMusicVolume)
         self.vplaymusic(music_files)
 
     def play_sfx(self, sfx_file):
