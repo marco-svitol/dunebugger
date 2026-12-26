@@ -34,6 +34,8 @@ class SequencesHandler:
         self.dmx_handler = dmx_handler
         self.GPIO = GPIO
         self.start_button_enabled = False
+        self.button_armed = False
+        self.button_ready_at = 0.0
         self.cycle_playing_time = 0
         self.cycle_time_thread = None
         self.cycle_time_thread_stop_event = threading.Event()
@@ -431,13 +433,38 @@ class SequencesHandler:
         self.disable_start_button()
 
     def enable_start_button(self):
-        self.mygpio_handler.addEventDetect(settings.startButtonGPIOName, lambda channel: self.cycle_trigger(channel))
+        if self.start_button_enabled:
+            return
+        name = settings.startButtonGPIOName
+        self.button_armed = not self.GPIO.input(self.mygpio_handler.GPIOMap[name])
+        self.mygpio_handler.addEventDetect(
+            name, self._button_changed, self._debounce_ms(), both_edges=True
+        )
         self.start_button_enabled = True
         self.state_tracker.notify_update("start_button")
 
+    @staticmethod
+    def _debounce_ms():
+        return max(0, round(settings.bouncingTreshold * 1000))
+
+    def _button_changed(self, channel):
+        # rpi-lgpio reports both press and release after a stable interval.
+        received_at = time.monotonic()
+        if not self.start_button_enabled:
+            return
+        if not self.GPIO.input(channel):
+            self.button_armed = True
+            return
+        if not self.button_armed:
+            return
+        self.button_armed = False
+        self.cycle_trigger(channel, received_at)
+
     def disable_start_button(self):
-        self.mygpio_handler.removeEventDetect(settings.startButtonGPIOName)
+        if not self.start_button_enabled:
+            return
         self.start_button_enabled = False
+        self.mygpio_handler.removeEventDetect(settings.startButtonGPIOName)
         self.state_tracker.notify_update("start_button")
 
     def get_start_button_state(self):
@@ -446,42 +473,53 @@ class SequencesHandler:
     def cycle_stop(self):
         self.cycle_stop_event.set()
 
-    def cycle_trigger(self, channel=False):
-        with self.cycle_thread_lock:
-            # Check if sequences are validated before starting cycle
+    def cycle_trigger(self, channel=None, received_at=None):
+        # Reserve before launching the worker. Never queue a trigger behind a show.
+        if not self.cycle_thread_lock.acquire(blocking=False):
+            return False
+        try:
+            if self.get_cycle_state():
+                logger.debug("Ignoring cycle request while busy")
+                return False
+            if received_at is not None and (
+                not self.start_button_enabled or received_at < self.button_ready_at
+            ):
+                logger.debug("Ignoring stale GPIO press")
+                return False
             if not self.sequences_validated:
-                logger.error("Cannot start cycle: sequence files are not properly validated. Please check sequence files configuration.")
-                return
-            
-            if channel is not False:
-                # TODO : fix bouncing
-                # start_time = time.time()
-                # while time.time() < start_time + settings.bouncingTreshold:
-                time.sleep(settings.bouncingTreshold)  # avoid catching a bouncing
-                if self.GPIO.input(channel) != 1:
-                    logger.debug("Warning! Cycle: below treshold of " + str(settings.bouncingTreshold) + " on channel" + str(channel))
-                    return
+                logger.error("Cannot start cycle: sequence files are not validated")
+                return False
 
-            logger.info("Start button pressed")
-            threading.Thread(name="_cycle_thread", target=self.cycle, daemon=True).start()
+            self.cycle_stop_event.clear()
+            self.cycle_event.clear()
+            try:
+                threading.Thread(name="_cycle_thread", target=self.cycle, daemon=True).start()
+            except Exception:
+                self.cycle_event.set()
+                raise
+            logger.info("Cycle started by %s", "command" if channel is None else f"GPIO {channel}")
+            return True
+        finally:
+            self.cycle_thread_lock.release()
 
     def get_cycle_state(self):
-        if self.cycle_event.is_set():
-            return False
-        return True
+        return not self.cycle_event.is_set()
 
     def cycle(self):
-        with self.cycle_thread_lock:
-            self.cycle_event.clear()
-            self.cycle_stop_event.clear()
-            self.save_random_actions_state = self.get_random_actions_state()
+        try:
+            random_actions = self.get_random_actions_state()
             self.disable_random_actions()
-            self.start_cycle_time_thread()
-            self.start()
-            self.stop_cycle_time_thread()
-            self.restore_random_actions_state(self.save_random_actions_state)
-            self.cycle_offset = 0
-            self.setStandByMode()
+            try:
+                self.start_cycle_time_thread()
+                self.start()
+            finally:
+                self.stop_cycle_time_thread()
+                self.restore_random_actions_state(random_actions)
+                self.cycle_offset = 0
+                self.setStandByMode()
+        finally:
+            # A GPIO edge just before standby finished can still be debouncing.
+            self.button_ready_at = time.monotonic() + self._debounce_ms() / 1000
             self.cycle_event.set()
 
     def get_state(self):

@@ -142,12 +142,13 @@ class GPIOHandler:
         else:
             return None, None
 
-    def addEventDetect(self, gpioName, callback, bounceMs=0):
+    def addEventDetect(self, gpioName, callback, bounceMs=0, *, both_edges=False):
         gpio = self.GPIOMap[gpioName]
+        edge = GPIO.BOTH if both_edges else GPIO.RISING
         if bounceMs > 0:
-            GPIO.add_event_detect(gpio, GPIO.RISING, callback=callback, bouncetime=bounceMs)
+            GPIO.add_event_detect(gpio, edge, callback=callback, bouncetime=bounceMs)
         else:
-            GPIO.add_event_detect(gpio, GPIO.RISING, callback=callback)
+            GPIO.add_event_detect(gpio, edge, callback=callback)
 
     def removeEventDetect(self, gpioName):
         gpio = self.GPIOMap[gpioName]

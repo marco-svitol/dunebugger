@@ -12,6 +12,7 @@ class MockGPIO:
         self.PUD_DOWN = 0
         self.PUD_UP = 1
         self.RISING = "RISING"
+        self.BOTH = "BOTH"
         self.FALLING = "FALLING"
 
         # Dictionary to store GPIO states and associated callbacks
@@ -64,7 +65,8 @@ class MockGPIO:
 
     def remove_event_detect(self, gpio):
         logger.debug(f"MockGPIO.remove_event_detect gpio={gpio}")
-        pass
+        for edge in (self.RISING, self.FALLING, self.BOTH):
+            self.events_detect.pop((gpio, edge), None)
 
     def add_event_detect(self, gpio, mode, callback, bouncetime=0):
         logger.debug(f"MockGPIO.add_event_detect gpio={gpio}, mode={mode}, callback={callback}, bouncetime={bouncetime}")
@@ -87,7 +89,7 @@ class MockGPIO:
                 return
             self.gpio_states[gpio]["state"] = value
             # Check if there is a callback associated with the GPIO and mode
-            callback = self.events_detect.get((gpio, mode), None)
+            callback = self.events_detect.get((gpio, mode)) or self.events_detect.get((gpio, self.BOTH))
 
             if callback is not None:
                 # If callback exists and value is True, invoke the callback
