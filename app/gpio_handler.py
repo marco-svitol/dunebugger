@@ -142,14 +142,12 @@ class GPIOHandler:
         else:
             return None, None
 
-    def addEventDetect(self, gpioName, callback, bounceMs=0, *, both_edges=False):
+    def addEventDetect(self, gpioName, callback, bounceMs=0):
         gpio = self.GPIOMap[gpioName]
-        # The start switch needs release events. Motor limits retain rising-edge detection.
-        edge = GPIO.BOTH if both_edges else GPIO.RISING
         if bounceMs > 0:
-            GPIO.add_event_detect(gpio, edge, callback=callback, bouncetime=bounceMs)
+            GPIO.add_event_detect(gpio, GPIO.RISING, callback=callback, bouncetime=bounceMs)
         else:
-            GPIO.add_event_detect(gpio, edge, callback=callback)
+            GPIO.add_event_detect(gpio, GPIO.RISING, callback=callback)
 
     def removeEventDetect(self, gpioName):
         gpio = self.GPIOMap[gpioName]
